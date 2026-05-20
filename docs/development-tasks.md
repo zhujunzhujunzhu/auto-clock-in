@@ -48,7 +48,8 @@
 - [x] 创建 `scripts/update_from_server.js`。
 - [x] 创建 `scripts/sync_and_run_welink_clock.js`。
 - [x] 创建 `scripts/scheduled_sync_and_run_welink_clock.js`。
-- [ ] 配置真实服务器地址 `REMOTE_BASE_URL`。
+- [x] 配置临时 HTTP 服务地址 `REMOTE_BASE_URL`：`http://10.8.0.55:8080/scripts`。
+- [ ] 后续替换为真实服务器地址。
 - [ ] 手机浏览器验证可访问服务器上的 `welink_clock.js`。
 - [ ] 手机端运行 `update_from_server.js` 验证可拉取。
 - [ ] 手机端运行 `sync_and_run_welink_clock.js` 验证可拉取并执行。

@@ -1,6 +1,6 @@
 auto.waitFor();
 
-const REMOTE_BASE_URL = "https://example.com/auto-clock-in/scripts";
+const REMOTE_BASE_URL = "http://10.8.0.55:8080/scripts";
 const LOCAL_DIR = "/sdcard/auto-clock-in/scripts";
 const MAIN_SCRIPT = "welink_clock.js";
 
@@ -23,6 +23,13 @@ function ensureLocalDir() {
   files.ensureDir(joinPath(LOCAL_DIR, ".keep"));
 }
 
+function validateMainScriptContent(content) {
+  return (
+    content.indexOf('const WELINK_PACKAGE = "com.huawei.welink"') >= 0 &&
+    content.indexOf("function main()") >= 0
+  );
+}
+
 function downloadMainScript() {
   let url = joinUrl(REMOTE_BASE_URL, MAIN_SCRIPT);
   let localPath = joinPath(LOCAL_DIR, MAIN_SCRIPT);
@@ -35,8 +42,8 @@ function downloadMainScript() {
   }
 
   let content = response.body.string();
-  if (!content || content.length < 20) {
-    throw new Error("Downloaded content is too short");
+  if (!content || content.length < 20 || !validateMainScriptContent(content)) {
+    throw new Error("Downloaded content is not a valid clock script");
   }
 
   files.write(localPath, content);

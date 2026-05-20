@@ -1,6 +1,6 @@
 auto.waitFor(); // 等待 Auto.js 无障碍服务就绪后再继续执行
 
-const REMOTE_BASE_URL = "https://example.com/auto-clock-in/scripts"; // 定义远程脚本文件所在的基础地址
+const REMOTE_BASE_URL = "http://10.8.0.55:8080/scripts"; // 定义远程脚本文件所在的基础地址
 const LOCAL_DIR = "/sdcard/auto-clock-in/scripts"; // 定义脚本下载后保存到手机本地的目录
 const FILES = [ // 定义需要从远程服务器更新到本地的脚本文件列表
   "welink_clock.js", // 需要更新的主打卡脚本文件名
@@ -44,13 +44,28 @@ function downloadText(url) { // 定义下载远程文本内容的函数
   return response.body.string(); // 将响应体转换为字符串并返回
 } // 结束 downloadText 函数定义
 
+function validateScriptContent(fileName, content) { // 定义远程脚本内容基础校验函数
+  if (!content || content.length < 20) { // 检查下载内容是否为空或长度异常偏短
+    return false; // 内容过短时视为无效脚本
+  } // 结束长度检查
+
+  if (fileName === MAIN_SCRIPT) { // 主脚本需要更严格校验，避免错误页被写入后执行
+    return (
+      content.indexOf('const WELINK_PACKAGE = "com.huawei.welink"') >= 0 &&
+      content.indexOf("function main()") >= 0
+    ); // 返回主脚本关键特征是否存在
+  } // 结束主脚本校验
+
+  return true; // 其他脚本目前仅做基础长度校验
+} // 结束 validateScriptContent 函数定义
+
 function updateFile(fileName) { // 定义更新单个脚本文件的函数
   let url = joinUrl(REMOTE_BASE_URL, fileName); // 根据远程基础地址和文件名生成下载地址
   let localPath = joinPath(LOCAL_DIR, fileName); // 根据本地目录和文件名生成保存路径
   let content = downloadText(url); // 下载远程脚本内容
 
-  if (!content || content.length < 20) { // 检查下载内容是否为空或长度异常偏短
-    throw new Error("Downloaded content is too short: " + fileName); // 内容异常时抛出错误，避免写入无效脚本
+  if (!validateScriptContent(fileName, content)) { // 检查下载内容是否符合脚本基础特征
+    throw new Error("Downloaded content is not a valid script: " + fileName); // 内容异常时抛出错误，避免写入无效脚本
   } // 结束下载内容有效性检查
 
   files.write(localPath, content); // 将下载到的脚本内容写入本地文件
