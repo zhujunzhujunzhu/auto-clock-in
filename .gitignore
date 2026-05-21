@@ -1,0 +1,6 @@
+.superpowers/
+node_modules/
+worker/node_modules/
+mobile/node_modules/
+worker/.wrangler/
+mobile/unpackage/
