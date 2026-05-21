@@ -1,6 +1,7 @@
 import type { Env } from "./env";
 import { handleLogin, handleMe } from "./auth";
 import { errorJson, json } from "./http";
+import { handleManualRecord, handleRecordDetail, handleRecords, handleToday } from "./records";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -14,6 +15,19 @@ export default {
     }
     if (request.method === "GET" && url.pathname === "/auth/me") {
       return handleMe(request, env);
+    }
+    if (request.method === "GET" && url.pathname === "/records/today") {
+      return handleToday(request, env);
+    }
+    if (request.method === "GET" && url.pathname === "/records") {
+      return handleRecords(request, env);
+    }
+    const recordDetailMatch = /^\/records\/([^/]+)$/.exec(url.pathname);
+    if (request.method === "GET" && recordDetailMatch) {
+      return handleRecordDetail(request, env, decodeURIComponent(recordDetailMatch[1]));
+    }
+    if (request.method === "POST" && url.pathname === "/records/manual") {
+      return handleManualRecord(request, env);
     }
 
     return errorJson(404, "not_found");
