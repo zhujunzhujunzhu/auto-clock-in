@@ -3,6 +3,7 @@ import { handleLogin, handleMe } from "./auth";
 import { errorJson, json } from "./http";
 import { handleManualRecord, handleRecordDetail, handleRecords, handleToday } from "./records";
 import { handleDeviceReport, handleRetryBatch } from "./reports";
+import { handleLatestScript, handleScriptByVersion } from "./scripts";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -35,6 +36,13 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/devices/retry-batch") {
       return handleRetryBatch(request, env);
+    }
+    if (request.method === "GET" && url.pathname === "/scripts/welink/latest") {
+      return handleLatestScript(request, env);
+    }
+    const scriptVersionMatch = /^\/scripts\/welink\/([^/]+)$/.exec(url.pathname);
+    if (request.method === "GET" && scriptVersionMatch) {
+      return handleScriptByVersion(request, env, decodeURIComponent(scriptVersionMatch[1]));
     }
 
     return errorJson(404, "not_found");
