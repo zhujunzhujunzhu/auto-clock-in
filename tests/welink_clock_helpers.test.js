@@ -94,6 +94,7 @@ test("main script records logs and reports clock result to Worker", () => {
   assert.match(source, /SCRIPT_VERSION/);
   assert.match(source, /MAX_REPORT_LOGS = 100/);
   assert.match(source, /function addExecutionLog\(/);
+  assert.match(source, /function formatLocalTimestamp\(/);
   assert.match(source, /function buildReportPayload\(/);
   assert.match(source, /function reportClockResult\(/);
   assert.match(source, /\/devices\/report/);
@@ -136,6 +137,9 @@ test("main script queues failed reports for retry", () => {
   assert.match(source, /function preserveCorruptReportQueue\(/);
   assert.match(source, /function takeQueueChunk\(/);
   assert.match(source, /function replaceReportQueue\(/);
+  assert.match(source, /files\.move\(/);
+  assert.match(source, /if \(moved\)/);
+  assert.match(source, /Fallback final queue write/);
   assert.match(source, /\/devices\/retry-batch/);
   assert.match(source, /REPORT_QUEUE_FILE/);
   assert.match(source, /Malformed report queue/);

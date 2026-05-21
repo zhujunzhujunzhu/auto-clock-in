@@ -34,7 +34,7 @@ function addExecutionLog(level, step, message) {
     level: level,
     step: step,
     message: message,
-    createdAt: new Date().toISOString()
+    createdAt: formatLocalTimestamp(new Date())
   });
 
   while (executionLogs.length > MAX_REPORT_LOGS) {
@@ -113,7 +113,7 @@ function buildReportPayload(config, status, reason) {
     date: formatDate(now),
     slot: inferClockSlot(now),
     status: status,
-    occurredAt: now.toISOString(),
+    occurredAt: formatLocalTimestamp(now),
     reason: reason || "",
     scriptVersion: SCRIPT_VERSION,
     logs: executionLogs
@@ -167,17 +167,31 @@ function writeReportQueue(queue) {
 function replaceReportQueue(queue) {
   let tempFile = REPORT_QUEUE_FILE + ".tmp";
   files.write(tempFile, JSON.stringify(queue));
-  // AutoJs6 commonly exposes files.rename, but temp-write fallback keeps the final write explicit if rename is unavailable.
+
   try {
-    if (typeof files.rename === "function") {
-      files.rename(tempFile, REPORT_QUEUE_FILE);
-      return;
+    if (typeof files.move === "function") {
+      let moved = files.move(tempFile, REPORT_QUEUE_FILE);
+      if (moved) {
+        return;
+      }
     }
   } catch (error) {
     console.error(error);
   }
 
+  // Fallback final queue write: keep replacement explicit if files.move is unavailable or reports failure.
   files.write(REPORT_QUEUE_FILE, files.read(tempFile));
+  removeTempFile(tempFile);
+}
+
+function removeTempFile(tempFile) {
+  try {
+    if (typeof files.remove === "function" && files.exists(tempFile)) {
+      files.remove(tempFile);
+    }
+  } catch (error) {
+    console.error(error);
+  }
 }
 
 function takeQueueChunk(queue) {
@@ -397,6 +411,25 @@ function pad2(value) {
 
 function formatDate(date) {
   return date.getFullYear() + "-" + pad2(date.getMonth() + 1) + "-" + pad2(date.getDate());
+}
+
+function formatLocalTimestamp(date) {
+  let offsetMinutes = -date.getTimezoneOffset();
+  let sign = offsetMinutes >= 0 ? "+" : "-";
+  let absOffsetMinutes = Math.abs(offsetMinutes);
+  return (
+    formatDate(date) +
+    "T" +
+    pad2(date.getHours()) +
+    ":" +
+    pad2(date.getMinutes()) +
+    ":" +
+    pad2(date.getSeconds()) +
+    sign +
+    pad2(Math.floor(absOffsetMinutes / 60)) +
+    ":" +
+    pad2(absOffsetMinutes % 60)
+  );
 }
 
 function fetchHolidayStatus(date) {
