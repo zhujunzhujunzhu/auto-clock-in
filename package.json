@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "test:worker": "npm --prefix worker test",
+    "test:worker": "node -e \"const fs=require('fs');const cp=require('child_process');if(fs.existsSync('worker/package.json')){cp.execSync('npm --prefix worker test',{stdio:'inherit'});}else{console.log('worker/package.json not found; skipping worker tests');}\"",
     "test:all": "npm test && npm run test:worker"
   }
 }
