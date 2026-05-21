@@ -2,6 +2,7 @@ import type { Env } from "./env";
 import { handleLogin, handleMe } from "./auth";
 import { errorJson, json } from "./http";
 import { handleManualRecord, handleRecordDetail, handleRecords, handleToday } from "./records";
+import { handleDeviceReport, handleRetryBatch } from "./reports";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -28,6 +29,12 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/records/manual") {
       return handleManualRecord(request, env);
+    }
+    if (request.method === "POST" && url.pathname === "/devices/report") {
+      return handleDeviceReport(request, env);
+    }
+    if (request.method === "POST" && url.pathname === "/devices/retry-batch") {
+      return handleRetryBatch(request, env);
     }
 
     return errorJson(404, "not_found");
