@@ -16,6 +16,20 @@ describe("api contract types", () => {
     expect(input.status).toBe("success");
   });
 
+  it("rejects pending for persisted AutoJs6 reports", () => {
+    const input: DeviceReportInput = {
+      deviceId: "phone-main",
+      date: "2026-05-21",
+      slot: "morning",
+      // @ts-expect-error pending is not persisted by device reports
+      status: "pending",
+      occurredAt: "2026-05-21T08:57:00+08:00",
+      logs: []
+    };
+
+    expect(input.status).toBe("pending");
+  });
+
   it("accepts the approved manual correction shape", () => {
     const input: ManualRecordInput = {
       date: "2026-05-21",
