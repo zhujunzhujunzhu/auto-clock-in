@@ -72,9 +72,9 @@ test("main script skips non-workdays before opening WeLink", () => {
 test("sync runner downloads latest script from Worker API", () => {
   const source = fs.readFileSync(syncRunnerPath, "utf8");
 
-  assert.match(source, /WORKER_BASE_URL = "http:\/\/127\.0\.0\.1:8787"/);
-  assert.match(source, /DEVICE_ID = "phone-main"/);
-  assert.match(source, /REPORT_KEY = "dev-report-key-2026-05-21"/);
+  assert.match(source, /CONFIG_FILE = "\/sdcard\/auto-clock-in\/config\.json"/);
+  assert.match(source, /function readWorkerConfig\(/);
+  assert.doesNotMatch(source, /dev-report-key-2026-05-21/);
   assert.match(source, /\/scripts\/welink\/latest/);
   assert.match(source, /x-device-id/);
   assert.match(source, /x-report-key/);
@@ -87,10 +87,12 @@ test("sync runner downloads latest script from Worker API", () => {
 test("main script records logs and reports clock result to Worker", () => {
   const source = fs.readFileSync(scriptPath, "utf8");
 
-  assert.match(source, /WORKER_BASE_URL = "http:\/\/127\.0\.0\.1:8787"/);
-  assert.match(source, /DEVICE_ID = "phone-main"/);
-  assert.match(source, /REPORT_KEY = "dev-report-key-2026-05-21"/);
+  assert.match(source, /CONFIG_FILE = "\/sdcard\/auto-clock-in\/config\.json"/);
+  assert.match(source, /function readWorkerConfig\(/);
+  assert.match(source, /Reporting disabled/);
+  assert.doesNotMatch(source, /dev-report-key-2026-05-21/);
   assert.match(source, /SCRIPT_VERSION/);
+  assert.match(source, /MAX_REPORT_LOGS = 100/);
   assert.match(source, /function addExecutionLog\(/);
   assert.match(source, /function buildReportPayload\(/);
   assert.match(source, /function reportClockResult\(/);
@@ -105,17 +107,39 @@ test("main script records logs and reports clock result to Worker", () => {
   assert.match(source, /reportId/);
 });
 
+test("main script reports success only after observing clock result", () => {
+  const source = fs.readFileSync(scriptPath, "utf8");
+
+  assert.match(source, /function waitClockResult\(\)[\s\S]*return true/);
+  assert.match(source, /function waitClockResult\(\)[\s\S]*return false/);
+  assert.match(source, /if \(waitClockResult\(\)\)/);
+  assert.match(source, /Clock result not observed/);
+});
+
+test("workday check failures skip clock flow but report failed", () => {
+  const source = fs.readFileSync(scriptPath, "utf8");
+
+  assert.match(source, /runStatus = "failed"[\s\S]*runReason = "Workday check failed; skipped clock flow"/);
+  assert.match(source, /Workday check failed; skipped clock flow/);
+});
+
 test("main script queues failed reports for retry", () => {
   const source = fs.readFileSync(scriptPath, "utf8");
 
   assert.match(source, /REPORT_QUEUE_FILE = "\/sdcard\/auto-clock-in\/report-queue\.json"/);
+  assert.match(source, /CORRUPT_REPORT_QUEUE_FILE/);
+  assert.match(source, /MAX_RETRY_BATCH_SIZE = 50/);
   assert.match(source, /function readReportQueue\(/);
   assert.match(source, /function writeReportQueue\(/);
   assert.match(source, /function enqueueFailedReport\(/);
   assert.match(source, /function flushReportQueue\(/);
+  assert.match(source, /function preserveCorruptReportQueue\(/);
+  assert.match(source, /function takeQueueChunk\(/);
+  assert.match(source, /function replaceReportQueue\(/);
   assert.match(source, /\/devices\/retry-batch/);
   assert.match(source, /REPORT_QUEUE_FILE/);
   assert.match(source, /Malformed report queue/);
+  assert.match(source, /\.corrupt/);
 });
 
 test("main script closes WeLink after the run", () => {

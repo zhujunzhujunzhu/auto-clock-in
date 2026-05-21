@@ -1,8 +1,6 @@
 auto.waitFor();
 
-const WORKER_BASE_URL = "http://127.0.0.1:8787";
-const DEVICE_ID = "phone-main";
-const REPORT_KEY = "dev-report-key-2026-05-21";
+const CONFIG_FILE = "/sdcard/auto-clock-in/config.json";
 const LOCAL_DIR = "/sdcard/auto-clock-in/scripts";
 const MAIN_SCRIPT = "welink_clock.js";
 
@@ -17,15 +15,36 @@ function joinPath(dir, fileName) {
   return dir.replace(/\/+$/, "") + "/" + fileName;
 }
 
-function workerUrl(path) {
-  return WORKER_BASE_URL.replace(/\/+$/, "") + path;
+function workerUrl(config, path) {
+  return config.workerBaseUrl.replace(/\/+$/, "") + path;
 }
 
-function getDeviceHeaders() {
+function getDeviceHeaders(config) {
   return {
-    "x-device-id": DEVICE_ID,
-    "x-report-key": REPORT_KEY
+    "x-device-id": config.deviceId,
+    "x-report-key": config.reportKey
   };
+}
+
+function readWorkerConfig() {
+  if (!files.exists(CONFIG_FILE)) {
+    throw new Error("Missing config file: " + CONFIG_FILE);
+  }
+
+  let config = JSON.parse(files.read(CONFIG_FILE));
+  if (
+    !config ||
+    typeof config.workerBaseUrl !== "string" ||
+    typeof config.deviceId !== "string" ||
+    typeof config.reportKey !== "string" ||
+    config.workerBaseUrl.length === 0 ||
+    config.deviceId.length === 0 ||
+    config.reportKey.length === 0
+  ) {
+    throw new Error("Invalid config file: " + CONFIG_FILE);
+  }
+
+  return config;
 }
 
 function ensureLocalDir() {
@@ -39,13 +58,13 @@ function validateMainScriptContent(content) {
   );
 }
 
-function downloadMainScript() {
-  let url = workerUrl("/scripts/welink/latest");
+function downloadMainScript(config) {
+  let url = workerUrl(config, "/scripts/welink/latest");
   let localPath = joinPath(LOCAL_DIR, MAIN_SCRIPT);
 
   logStep("Download: " + url);
 
-  let response = http.get(url, { headers: getDeviceHeaders() });
+  let response = http.get(url, { headers: getDeviceHeaders(config) });
   if (!response || response.statusCode < 200 || response.statusCode >= 300) {
     throw new Error("Download failed: " + url);
   }
@@ -69,7 +88,8 @@ function downloadMainScript() {
 function main() {
   ensureLocalDir();
 
-  let localPath = downloadMainScript();
+  let config = readWorkerConfig();
+  let localPath = downloadMainScript(config);
   logStep("Run: " + localPath);
   engines.execScriptFile(localPath);
 }
