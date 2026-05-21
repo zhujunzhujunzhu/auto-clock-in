@@ -1,0 +1,12 @@
+name = "auto-clock-in-api"
+main = "src/index.ts"
+compatibility_date = "2026-05-21"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "auto_clock_in"
+database_id = "00000000-0000-0000-0000-000000000001"
+
+[[kv_namespaces]]
+binding = "SCRIPT_KV"
+id = "00000000000000000000000000000001"
