@@ -1,0 +1,20 @@
+{
+  "name": "打卡记录",
+  "appid": "__UNI__AUTO_CLOCK_IN",
+  "description": "Auto clock-in record viewer",
+  "versionName": "1.0.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "app-plus": {
+    "distribute": {
+      "android": {
+        "permissions": [
+          "<uses-permission android:name=\"android.permission.INTERNET\"/>"
+        ]
+      }
+    }
+  },
+  "h5": {
+    "title": "打卡记录"
+  }
+}
