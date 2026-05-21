@@ -1,6 +1,8 @@
 auto.waitFor();
 
-const REMOTE_BASE_URL = "http://10.8.0.55:8080/scripts";
+const WORKER_BASE_URL = "http://127.0.0.1:8787";
+const DEVICE_ID = "phone-main";
+const REPORT_KEY = "dev-report-key-2026-05-21";
 const LOCAL_DIR = "/sdcard/auto-clock-in/scripts";
 const MAIN_SCRIPT = "welink_clock.js";
 
@@ -15,8 +17,15 @@ function joinPath(dir, fileName) {
   return dir.replace(/\/+$/, "") + "/" + fileName;
 }
 
-function joinUrl(baseUrl, fileName) {
-  return baseUrl.replace(/\/+$/, "") + "/" + fileName;
+function workerUrl(path) {
+  return WORKER_BASE_URL.replace(/\/+$/, "") + path;
+}
+
+function getDeviceHeaders() {
+  return {
+    "x-device-id": DEVICE_ID,
+    "x-report-key": REPORT_KEY
+  };
 }
 
 function ensureLocalDir() {
@@ -31,23 +40,29 @@ function validateMainScriptContent(content) {
 }
 
 function downloadMainScript() {
-  let url = joinUrl(REMOTE_BASE_URL, MAIN_SCRIPT);
+  let url = workerUrl("/scripts/welink/latest");
   let localPath = joinPath(LOCAL_DIR, MAIN_SCRIPT);
 
   logStep("Download: " + url);
 
-  let response = http.get(url);
+  let response = http.get(url, { headers: getDeviceHeaders() });
   if (!response || response.statusCode < 200 || response.statusCode >= 300) {
     throw new Error("Download failed: " + url);
   }
 
-  let content = response.body.string();
-  if (!content || content.length < 20 || !validateMainScriptContent(content)) {
-    throw new Error("Downloaded content is not a valid clock script");
+  let payload = response.body.json();
+  if (
+    !payload ||
+    payload.name !== MAIN_SCRIPT ||
+    typeof payload.version !== "string" ||
+    !payload.content ||
+    !validateMainScriptContent(payload.content)
+  ) {
+    throw new Error("Worker returned invalid clock script");
   }
 
-  files.write(localPath, content);
-  logStep("Updated: " + localPath);
+  files.write(localPath, payload.content);
+  logStep("Updated: " + payload.name + " " + payload.version);
   return localPath;
 }
 

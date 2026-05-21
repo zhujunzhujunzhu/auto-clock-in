@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const scriptPath = path.join(__dirname, "..", "scripts", "welink_clock.js");
+const syncRunnerPath = path.join(__dirname, "..", "scripts", "sync_and_run_welink_clock.js");
 
 test("main clock script filters hidden text nodes before clicking", () => {
   const source = fs.readFileSync(scriptPath, "utf8");
@@ -66,6 +67,55 @@ test("main script skips non-workdays before opening WeLink", () => {
   assert.match(source, /function shouldSkipToday\(/);
   assert.match(source, /isWorkday/);
   assert.match(source, /isHoliday/);
+});
+
+test("sync runner downloads latest script from Worker API", () => {
+  const source = fs.readFileSync(syncRunnerPath, "utf8");
+
+  assert.match(source, /WORKER_BASE_URL = "http:\/\/127\.0\.0\.1:8787"/);
+  assert.match(source, /DEVICE_ID = "phone-main"/);
+  assert.match(source, /REPORT_KEY = "dev-report-key-2026-05-21"/);
+  assert.match(source, /\/scripts\/welink\/latest/);
+  assert.match(source, /x-device-id/);
+  assert.match(source, /x-report-key/);
+  assert.match(source, /response\.body\.json\(\)/);
+  assert.match(source, /name/);
+  assert.match(source, /version/);
+  assert.match(source, /content/);
+});
+
+test("main script records logs and reports clock result to Worker", () => {
+  const source = fs.readFileSync(scriptPath, "utf8");
+
+  assert.match(source, /WORKER_BASE_URL = "http:\/\/127\.0\.0\.1:8787"/);
+  assert.match(source, /DEVICE_ID = "phone-main"/);
+  assert.match(source, /REPORT_KEY = "dev-report-key-2026-05-21"/);
+  assert.match(source, /SCRIPT_VERSION/);
+  assert.match(source, /function addExecutionLog\(/);
+  assert.match(source, /function buildReportPayload\(/);
+  assert.match(source, /function reportClockResult\(/);
+  assert.match(source, /\/devices\/report/);
+  assert.match(source, /success/);
+  assert.match(source, /already_done/);
+  assert.match(source, /skipped_non_workday/);
+  assert.match(source, /failed/);
+  assert.match(source, /scriptVersion/);
+  assert.match(source, /reason/);
+  assert.match(source, /logs/);
+  assert.match(source, /reportId/);
+});
+
+test("main script queues failed reports for retry", () => {
+  const source = fs.readFileSync(scriptPath, "utf8");
+
+  assert.match(source, /REPORT_QUEUE_FILE = "\/sdcard\/auto-clock-in\/report-queue\.json"/);
+  assert.match(source, /function readReportQueue\(/);
+  assert.match(source, /function writeReportQueue\(/);
+  assert.match(source, /function enqueueFailedReport\(/);
+  assert.match(source, /function flushReportQueue\(/);
+  assert.match(source, /\/devices\/retry-batch/);
+  assert.match(source, /REPORT_QUEUE_FILE/);
+  assert.match(source, /Malformed report queue/);
 });
 
 test("main script closes WeLink after the run", () => {

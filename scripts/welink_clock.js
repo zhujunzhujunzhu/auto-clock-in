@@ -6,14 +6,134 @@ const WAIT_PAGE_MS = 10000;
 const SCROLL_RETRY_COUNT = 6;
 const CLOCK_RETRY_COUNT = 2;
 const HOLIDAY_API_BASE_URL = "https://api.apisbo.com/holidays/date/";
+const WORKER_BASE_URL = "http://127.0.0.1:8787";
+const DEVICE_ID = "phone-main";
+const REPORT_KEY = "dev-report-key-2026-05-21";
+const REPORT_QUEUE_FILE = "/sdcard/auto-clock-in/report-queue.json";
+const SCRIPT_VERSION = "local-dev";
 
 let welinkOpened = false;
+let executionLogs = [];
+let runStatus = "failed";
+let runReason = "";
 
 console.show();
 
 function logStep(message) {
   console.log(new Date().toLocaleString() + " | " + message);
+  addExecutionLog("info", "autojs", message);
   toast(message);
+}
+
+function addExecutionLog(level, step, message) {
+  executionLogs.push({
+    level: level,
+    step: step,
+    message: message,
+    createdAt: new Date().toISOString()
+  });
+}
+
+function workerUrl(path) {
+  return WORKER_BASE_URL.replace(/\/+$/, "") + path;
+}
+
+function getDeviceHeaders() {
+  return {
+    "x-device-id": DEVICE_ID,
+    "x-report-key": REPORT_KEY,
+    "content-type": "application/json"
+  };
+}
+
+function inferClockSlot(date) {
+  return date.getHours() < 12 ? "morning" : "evening";
+}
+
+function buildReportId(date, status) {
+  return DEVICE_ID + "-" + SCRIPT_VERSION + "-" + formatDate(date) + "-" + inferClockSlot(date) + "-" + status;
+}
+
+function buildReportPayload(status, reason) {
+  let now = new Date();
+  return {
+    reportId: buildReportId(now, status),
+    deviceId: DEVICE_ID,
+    date: formatDate(now),
+    slot: inferClockSlot(now),
+    status: status,
+    occurredAt: now.toISOString(),
+    reason: reason || "",
+    scriptVersion: SCRIPT_VERSION,
+    logs: executionLogs
+  };
+}
+
+function readReportQueue() {
+  if (!files.exists(REPORT_QUEUE_FILE)) {
+    return [];
+  }
+
+  try {
+    let queue = JSON.parse(files.read(REPORT_QUEUE_FILE));
+    if (Object.prototype.toString.call(queue) === "[object Array]") {
+      return queue;
+    }
+
+    logStep("Malformed report queue, ignore");
+  } catch (error) {
+    console.error(error);
+    logStep("Malformed report queue, ignore");
+  }
+
+  return [];
+}
+
+function writeReportQueue(queue) {
+  files.ensureDir(REPORT_QUEUE_FILE);
+  files.write(REPORT_QUEUE_FILE, JSON.stringify(queue));
+}
+
+function enqueueFailedReport(payload) {
+  try {
+    let queue = readReportQueue();
+    queue.push(payload);
+    writeReportQueue(queue);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+function flushReportQueue() {
+  try {
+    let queue = readReportQueue();
+    if (queue.length === 0) {
+      return;
+    }
+
+    let response = http.postJson(workerUrl("/devices/retry-batch"), { reports: queue }, { headers: getDeviceHeaders() });
+    if (response && response.statusCode >= 200 && response.statusCode < 300) {
+      writeReportQueue([]);
+      logStep("Retry queue flushed");
+    }
+  } catch (error) {
+    console.error(error);
+    logStep("Retry queue flush failed");
+  }
+}
+
+function reportClockResult(status, reason) {
+  let payload = buildReportPayload(status, reason);
+
+  try {
+    let response = http.postJson(workerUrl("/devices/report"), payload, { headers: getDeviceHeaders() });
+    if (!response || response.statusCode < 200 || response.statusCode >= 300) {
+      throw new Error("Report failed");
+    }
+  } catch (error) {
+    console.error(error);
+    enqueueFailedReport(payload);
+  }
 }
 
 function clickNode(node, label) {
@@ -197,6 +317,8 @@ function shouldSkipToday() {
   try {
     let status = fetchHolidayStatus(new Date());
     if (status.isWorkday !== true || status.isHoliday === true) {
+      runStatus = "skipped_non_workday";
+      runReason = "Non-workday";
       logStep("Non-workday, skip clock in");
       return true;
     }
@@ -205,6 +327,8 @@ function shouldSkipToday() {
     return false;
   } catch (error) {
     console.error(error);
+    runStatus = "skipped_non_workday";
+    runReason = "Workday check failed";
     logStep("Workday check failed, skip today");
     return true;
   }
@@ -258,6 +382,8 @@ function openAttendancePage() {
 
 function clockInIfNeeded() {
   if (text("更新打卡时间").exists()) {
+    runStatus = "already_done";
+    runReason = "Already clocked in";
     logStep("Already clocked in, skip");
     return;
   }
@@ -267,9 +393,13 @@ function clockInIfNeeded() {
     clickNode(clockNode, "打卡");
     logStep("Clock button clicked");
     waitClockResult();
+    runStatus = "success";
+    runReason = "Clock button clicked";
     return;
   }
 
+  runStatus = "failed";
+  runReason = "Clock button not found";
   logStep("Clock button not found");
   device.vibrate(800);
 }
@@ -347,9 +477,11 @@ function main() {
 }
 
 try {
+  flushReportQueue();
   for (let attempt = 0; attempt <= CLOCK_RETRY_COUNT; attempt++) {
     try {
       main();
+      reportClockResult(runStatus, runReason);
       break;
     } catch (error) {
       if (!isAccessibilityError(error) || attempt === CLOCK_RETRY_COUNT) {
@@ -362,6 +494,10 @@ try {
   }
 } catch (error) {
   console.error(error);
+  runStatus = "failed";
+  runReason = String((error && error.message) || error || "Clock in failed");
+  addExecutionLog("error", "autojs", runReason);
+  reportClockResult(runStatus, runReason);
   toast("Clock in failed");
   device.vibrate(800);
 }
