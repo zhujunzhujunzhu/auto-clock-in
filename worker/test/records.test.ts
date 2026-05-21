@@ -5,6 +5,7 @@ import worker from "../src/index";
 import {
   handleManualRecord,
   handleRecordDetail,
+  handleRecords,
   handleToday,
   formatDateInTimeZone,
   isIsoDate,
@@ -267,6 +268,36 @@ describe("record handlers", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("orders today's records morning before evening", async () => {
+    const statements: Array<{ sql: string; params: unknown[] }> = [];
+    const env = createEnv((sql, params) => {
+      statements.push({ sql, params });
+      return { results: [] };
+    });
+
+    const response = await handleToday(createGetRequest("/records/today?date=2026-05-21", await tokenFor(env)), env);
+
+    expect(response.status).toBe(200);
+    expect(statements[0].sql).toContain(
+      "ORDER BY CASE slot WHEN 'morning' THEN 0 WHEN 'evening' THEN 1 ELSE 2 END"
+    );
+  });
+
+  it("orders record lists by date then morning before evening", async () => {
+    const statements: Array<{ sql: string; params: unknown[] }> = [];
+    const env = createEnv((sql, params) => {
+      statements.push({ sql, params });
+      return { results: [] };
+    });
+
+    const response = await handleRecords(createGetRequest("/records?from=2026-05-01&to=2026-05-31", await tokenFor(env)), env);
+
+    expect(response.status).toBe(200);
+    expect(statements[0].sql).toContain(
+      "ORDER BY date DESC, CASE slot WHEN 'morning' THEN 0 WHEN 'evening' THEN 1 ELSE 2 END"
+    );
   });
 
   it("returns not found when record detail does not belong to the current user", async () => {

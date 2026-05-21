@@ -11,6 +11,7 @@ const VALID_PERSISTED_STATUSES = new Set<PersistedClockStatus>([
   "skipped_non_workday",
   "failed"
 ]);
+const SLOT_ORDER_SQL = "CASE slot WHEN 'morning' THEN 0 WHEN 'evening' THEN 1 ELSE 2 END";
 
 type ExistingRecord = {
   id: string;
@@ -97,7 +98,7 @@ export async function handleToday(request: Request, env: Env): Promise<Response>
   if (date instanceof Response) return date;
 
   const records = await env.DB.prepare(
-    "SELECT * FROM clock_records WHERE user_id = ? AND date = ? ORDER BY slot ASC"
+    `SELECT * FROM clock_records WHERE user_id = ? AND date = ? ORDER BY ${SLOT_ORDER_SQL}`
   )
     .bind(userId, date)
     .all();
@@ -127,7 +128,7 @@ export async function handleRecords(request: Request, env: Env): Promise<Respons
   }
 
   const records = await env.DB.prepare(
-    `SELECT * FROM clock_records WHERE ${filters.join(" AND ")} ORDER BY date DESC, slot ASC`
+    `SELECT * FROM clock_records WHERE ${filters.join(" AND ")} ORDER BY date DESC, ${SLOT_ORDER_SQL}`
   )
     .bind(...params)
     .all();
