@@ -4,3 +4,4 @@ worker/node_modules/
 mobile/node_modules/
 worker/.wrangler/
 mobile/unpackage/
+mobile/dist/
