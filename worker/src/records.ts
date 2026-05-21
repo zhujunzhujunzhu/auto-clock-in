@@ -1,6 +1,7 @@
 import { requireUserId } from "./auth";
 import type { Env } from "./env";
 import { errorJson, json, readJson } from "./http";
+import { sha256Hex } from "./password";
 import type { ClockSlot, ManualRecordInput, PersistedClockStatus } from "./types";
 
 const VALID_SLOTS = new Set<ClockSlot>(["morning", "evening"]);
@@ -32,6 +33,28 @@ export function isIsoDate(value: string): boolean {
   );
 }
 
+export function formatDateInTimeZone(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(date);
+  const partValue = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+
+  return `${partValue("year")}-${partValue("month")}-${partValue("day")}`;
+}
+
+function getBusinessDate(date = new Date()): string {
+  return formatDateInTimeZone(date, "Asia/Shanghai");
+}
+
+function isValidOccurredAtForDate(occurredAt: string, date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(occurredAt)) return false;
+  if (occurredAt.slice(0, 10) !== date) return false;
+  return Number.isFinite(Date.parse(occurredAt));
+}
+
 export function isValidManualRecordInput(input: unknown): input is ManualRecordInput {
   if (typeof input !== "object" || input === null) return false;
   const value = input as Partial<Record<keyof ManualRecordInput, unknown>>;
@@ -44,14 +67,10 @@ export function isValidManualRecordInput(input: unknown): input is ManualRecordI
     typeof value.status === "string" &&
     VALID_PERSISTED_STATUSES.has(value.status as PersistedClockStatus) &&
     typeof value.occurredAt === "string" &&
-    value.occurredAt.trim().length > 0 &&
+    isValidOccurredAtForDate(value.occurredAt, value.date) &&
     typeof value.note === "string" &&
     value.note.trim().length > 0
   );
-}
-
-function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
 }
 
 async function getUserIdOrUnauthorized(request: Request, env: Env): Promise<string | Response> {
@@ -74,7 +93,7 @@ export async function handleToday(request: Request, env: Env): Promise<Response>
   if (userId instanceof Response) return userId;
 
   const url = new URL(request.url);
-  const date = dateQueryValue(url, "date") ?? todayIsoDate();
+  const date = dateQueryValue(url, "date") ?? getBusinessDate();
   if (date instanceof Response) return date;
 
   const records = await env.DB.prepare(
@@ -156,9 +175,9 @@ export async function handleManualRecord(request: Request, env: Env): Promise<Re
     .first<ExistingRecord>();
 
   const now = new Date().toISOString();
-  const recordId = existing?.id ?? crypto.randomUUID();
-
-  await env.DB.prepare(
+  const recordId =
+    existing?.id ?? `manual-${(await sha256Hex(`${userId}.${input.date}.${input.slot}`)).slice(0, 32)}`;
+  const upsert = env.DB.prepare(
     `INSERT INTO clock_records (
       id, user_id, device_id, date, slot, source, status, occurred_at, reason, note, script_version, created_at, updated_at
     ) VALUES (?, ?, NULL, ?, ?, 'manual', ?, ?, NULL, ?, NULL, ?, ?)
@@ -171,15 +190,17 @@ export async function handleManualRecord(request: Request, env: Env): Promise<Re
       note = excluded.note,
       script_version = NULL,
       updated_at = excluded.updated_at`
-  )
-    .bind(recordId, userId, input.date, input.slot, input.status, input.occurredAt, input.note, now, now)
-    .run();
+  ).bind(recordId, userId, input.date, input.slot, input.status, input.occurredAt, input.note, now, now);
 
-  await env.DB.prepare(
+  const adjustment = env.DB.prepare(
     "INSERT INTO manual_adjustments (id, record_id, user_id, old_status, new_status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-  )
-    .bind(crypto.randomUUID(), recordId, userId, existing?.status ?? null, input.status, input.note, now)
-    .run();
+  ).bind(crypto.randomUUID(), recordId, userId, existing?.status ?? null, input.status, input.note, now);
+
+  try {
+    await env.DB.batch([upsert, adjustment]);
+  } catch {
+    return errorJson(409, "manual_record_conflict");
+  }
 
   return json({ id: recordId });
 }

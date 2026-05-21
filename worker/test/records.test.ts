@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
 import { createSessionToken } from "../src/auth";
 import worker from "../src/index";
 import {
   handleManualRecord,
   handleRecordDetail,
+  handleToday,
+  formatDateInTimeZone,
   isIsoDate,
   isValidManualRecordInput
 } from "../src/records";
@@ -53,6 +55,8 @@ function createEnv(handler?: (sql: string, params: unknown[]) => QueryResult): E
           bind(...params: unknown[]) {
             const result = handler?.(sql, params) ?? {};
             return {
+              sql,
+              params,
               async first<T>() {
                 return (result.first ?? null) as T | null;
               },
@@ -65,6 +69,12 @@ function createEnv(handler?: (sql: string, params: unknown[]) => QueryResult): E
             };
           }
         };
+      },
+      async batch(statements: Array<{ sql: string; params: unknown[] }>) {
+        for (const statement of statements) {
+          handler?.(statement.sql, statement.params);
+        }
+        return statements.map(() => ({ success: true }));
       }
     } as unknown as D1Database
   };
@@ -111,10 +121,16 @@ describe("record validation", () => {
       { ...base, slot: "noon" },
       { ...base, status: "pending" },
       { ...base, occurredAt: "" },
+      { ...base, occurredAt: "not a date" },
+      { ...base, occurredAt: "2026-05-22T08:57:00+08:00" },
       { ...base, note: " " }
     ]) {
       expect(isValidManualRecordInput(input)).toBe(false);
     }
+  });
+
+  it("formats business dates in Asia/Shanghai", () => {
+    expect(formatDateInTimeZone(new Date("2026-05-21T16:30:00.000Z"), "Asia/Shanghai")).toBe("2026-05-22");
   });
 });
 
@@ -166,13 +182,22 @@ describe("record handlers", () => {
     expect(await responseJson(response)).toEqual({ error: "invalid_manual_record" });
   });
 
-  it("upserts a manual record and writes an adjustment", async () => {
+  it("batches a manual record upsert with its audit adjustment", async () => {
     const statements: Array<{ sql: string; params: unknown[] }> = [];
+    const batchedStatements: Array<{ sql: string; params: unknown[] }> = [];
     const env = createEnv((sql, params) => {
       statements.push({ sql, params });
       if (sql.includes("SELECT id, status FROM clock_records")) return { first: null };
       return { success: true };
     });
+    const db = env.DB as unknown as {
+      batch(statements: Array<{ sql: string; params: unknown[] }>): Promise<unknown[]>;
+    };
+    const originalBatch = db.batch;
+    db.batch = async (batch) => {
+      batchedStatements.push(...batch);
+      return originalBatch(batch);
+    };
 
     const response = await handleManualRecord(
       createJsonRequest(
@@ -191,9 +216,57 @@ describe("record handlers", () => {
     const body = (await responseJson(response)) as { id: string };
 
     expect(response.status).toBe(200);
-    expect(body.id).toMatch(/[0-9a-f-]{36}/);
-    expect(statements.some((statement) => statement.sql.includes("INSERT INTO clock_records"))).toBe(true);
-    expect(statements.some((statement) => statement.sql.includes("INSERT INTO manual_adjustments"))).toBe(true);
+    expect(body.id).toMatch(/^manual-[0-9a-f]{32}$/);
+    expect(batchedStatements.map((statement) => statement.sql)).toHaveLength(2);
+    expect(batchedStatements[0].sql).toContain("INSERT INTO clock_records");
+    expect(batchedStatements[1].sql).toContain("INSERT INTO manual_adjustments");
+  });
+
+  it("returns conflict when the manual correction batch fails", async () => {
+    const env = createEnv((sql) => {
+      if (sql.includes("SELECT id, status FROM clock_records")) return { first: null };
+      return { success: true };
+    });
+    (env.DB as unknown as { batch(): Promise<unknown[]> }).batch = async () => {
+      throw new Error("UNIQUE constraint failed");
+    };
+
+    const response = await handleManualRecord(
+      createJsonRequest(
+        "/records/manual",
+        {
+          date: "2026-05-21",
+          slot: "evening",
+          status: "success",
+          occurredAt: "2026-05-21T19:35:00+08:00",
+          note: "Manual correction"
+        },
+        await tokenFor(env)
+      ),
+      env
+    );
+
+    expect(response.status).toBe(409);
+    expect(await responseJson(response)).toEqual({ error: "manual_record_conflict" });
+  });
+
+  it("uses Asia/Shanghai as the default date for today's records", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-21T16:30:00.000Z"));
+    const statements: Array<{ sql: string; params: unknown[] }> = [];
+    const env = createEnv((sql, params) => {
+      statements.push({ sql, params });
+      return { results: [] };
+    });
+
+    try {
+      const response = await handleToday(createGetRequest("/records/today", await tokenFor(env)), env);
+
+      expect(response.status).toBe(200);
+      expect(statements[0].params).toEqual(["user-1", "2026-05-22"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("returns not found when record detail does not belong to the current user", async () => {
