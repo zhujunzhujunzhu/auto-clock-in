@@ -13,6 +13,8 @@ const VALID_PERSISTED_STATUSES = new Set<PersistedClockStatus>([
   "skipped_non_workday",
   "failed"
 ]);
+export const MAX_REPORT_LOGS = 100;
+export const MAX_RETRY_BATCH_SIZE = 50;
 
 type ExistingRecord = {
   id: string;
@@ -47,6 +49,7 @@ export function isValidDeviceReportInput(input: unknown): input is DeviceReportI
   const value = input as Partial<Record<keyof DeviceReportInput, unknown>>;
 
   return (
+    (value.reportId === undefined || (typeof value.reportId === "string" && value.reportId.trim().length > 0)) &&
     typeof value.deviceId === "string" &&
     value.deviceId.trim().length > 0 &&
     typeof value.date === "string" &&
@@ -60,6 +63,7 @@ export function isValidDeviceReportInput(input: unknown): input is DeviceReportI
     (value.reason === undefined || typeof value.reason === "string") &&
     (value.scriptVersion === undefined || typeof value.scriptVersion === "string") &&
     Array.isArray(value.logs) &&
+    value.logs.length <= MAX_REPORT_LOGS &&
     value.logs.every(isValidLogInput)
   );
 }
@@ -68,8 +72,31 @@ async function autoRecordId(userId: string, date: string, slot: ClockSlot): Prom
   return `autojs-${(await sha256Hex(`${userId}.${date}.${slot}`)).slice(0, 32)}`;
 }
 
-function logId(): string {
-  return `log-${crypto.randomUUID()}`;
+async function reportKey(input: DeviceReportInput): Promise<string> {
+  if (input.reportId?.trim()) {
+    return `provided:${input.deviceId}:${input.reportId.trim()}`;
+  }
+
+  const fingerprintPayload = {
+    deviceId: input.deviceId,
+    date: input.date,
+    slot: input.slot,
+    status: input.status,
+    occurredAt: input.occurredAt,
+    reason: input.reason ?? null,
+    scriptVersion: input.scriptVersion ?? null,
+    logs: input.logs.map((log) => ({
+      level: log.level,
+      step: log.step,
+      message: log.message,
+      createdAt: log.createdAt
+    }))
+  };
+  return `payload:${await sha256Hex(JSON.stringify(fingerprintPayload))}`;
+}
+
+async function logIdForReport(reportKeyValue: string, index: number): Promise<string> {
+  return `log-${(await sha256Hex(`${reportKeyValue}.${index}`)).slice(0, 32)}`;
 }
 
 export async function saveDeviceReport(env: Env, userId: string, input: DeviceReportInput): Promise<string> {
@@ -81,6 +108,7 @@ export async function saveDeviceReport(env: Env, userId: string, input: DeviceRe
   // V1 assumes there is not a simultaneous manual insert for the same user/date/slot between this read
   // and the batch. Existing rows keep their actual id; new AutoJs rows use deterministic ids.
   const recordId = existing?.id ?? (await autoRecordId(userId, input.date, input.slot));
+  const reportKeyValue = await reportKey(input);
   const upsert = env.DB.prepare(
     `INSERT INTO clock_records (
       id, user_id, device_id, date, slot, source, status, occurred_at, reason, note, script_version, created_at, updated_at
@@ -108,14 +136,32 @@ export async function saveDeviceReport(env: Env, userId: string, input: DeviceRe
     now
   );
 
-  const logs = input.logs.map((log) =>
-    env.DB.prepare(
-      "INSERT INTO execution_logs (id, record_id, device_id, level, step, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-    ).bind(logId(), recordId, input.deviceId, log.level, log.step, log.message, log.createdAt)
+  const logs = await Promise.all(
+    input.logs.map(async (log, index) =>
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO execution_logs (id, record_id, device_id, level, step, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      ).bind(
+        await logIdForReport(reportKeyValue, index),
+        recordId,
+        input.deviceId,
+        log.level,
+        log.step,
+        log.message,
+        log.createdAt
+      )
+    )
   );
 
   await env.DB.batch([upsert, ...logs]);
   return recordId;
+}
+
+async function saveDeviceReportOrConflict(env: Env, userId: string, input: DeviceReportInput): Promise<string | Response> {
+  try {
+    return await saveDeviceReport(env, userId, input);
+  } catch {
+    return errorJson(409, "report_conflict");
+  }
 }
 
 async function requireDeviceOrResponse(request: Request, env: Env): Promise<{ id: string; userId: string } | Response> {
@@ -145,7 +191,9 @@ export async function handleDeviceReport(request: Request, env: Env): Promise<Re
   if (input instanceof Response) return input;
   if (!isValidDeviceReportInput(input) || input.deviceId !== device.id) return errorJson(400, "invalid_report");
 
-  return json({ id: await saveDeviceReport(env, device.userId, input) });
+  const id = await saveDeviceReportOrConflict(env, device.userId, input);
+  if (id instanceof Response) return id;
+  return json({ id });
 }
 
 export async function handleRetryBatch(request: Request, env: Env): Promise<Response> {
@@ -159,6 +207,8 @@ export async function handleRetryBatch(request: Request, env: Env): Promise<Resp
   }
 
   const reports = (input as { reports: unknown[] }).reports;
+  if (reports.length > MAX_RETRY_BATCH_SIZE) return errorJson(400, "invalid_batch");
+
   const validReports: DeviceReportInput[] = [];
   for (const report of reports) {
     if (!isValidDeviceReportInput(report) || report.deviceId !== device.id) {
@@ -169,7 +219,9 @@ export async function handleRetryBatch(request: Request, env: Env): Promise<Resp
 
   const ids: string[] = [];
   for (const report of validReports) {
-    ids.push(await saveDeviceReport(env, device.userId, report));
+    const id = await saveDeviceReportOrConflict(env, device.userId, report);
+    if (id instanceof Response) return id;
+    ids.push(id);
   }
 
   return json({ ids });

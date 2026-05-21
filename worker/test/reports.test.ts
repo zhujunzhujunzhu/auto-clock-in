@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
+import type { DeviceReportInput } from "../src/types";
 import { sha256Hex } from "../src/password";
-import { handleDeviceReport, handleRetryBatch, isValidDeviceReportInput } from "../src/reports";
+import {
+  MAX_REPORT_LOGS,
+  MAX_RETRY_BATCH_SIZE,
+  handleDeviceReport,
+  handleRetryBatch,
+  isValidDeviceReportInput,
+  saveDeviceReport
+} from "../src/reports";
 import worker from "../src/index";
 
 type QueryResult = {
@@ -80,7 +88,7 @@ async function responseJson(response: Response): Promise<unknown> {
   return response.json();
 }
 
-function validReport() {
+function validReport(): DeviceReportInput {
   return {
     deviceId: "phone-main",
     date: "2026-05-21",
@@ -153,6 +161,13 @@ describe("device report validation", () => {
       expect(isValidDeviceReportInput(input)).toBe(false);
     }
   });
+
+  it("rejects reports with too many logs", () => {
+    const log = validReport().logs[0];
+    expect(
+      isValidDeviceReportInput({ ...validReport(), logs: Array.from({ length: MAX_REPORT_LOGS + 1 }, () => log) })
+    ).toBe(false);
+  });
 });
 
 describe("device report handlers", () => {
@@ -166,6 +181,22 @@ describe("device report handlers", () => {
 
     expect(response.status).toBe(401);
     expect(await responseJson(response)).toEqual({ error: "device_unauthorized" });
+  });
+
+  it("returns unauthorized for wrong report keys and disabled devices", async () => {
+    const wrongKeyResponse = await handleDeviceReport(
+      createJsonRequest("/devices/report", validReport(), await deviceHeaders("phone-main", "wrong-key")),
+      await createAuthedEnv()
+    );
+    const disabledResponse = await handleDeviceReport(
+      createJsonRequest("/devices/report", validReport(), await deviceHeaders()),
+      await createAuthedEnv(undefined, 0)
+    );
+
+    expect(wrongKeyResponse.status).toBe(401);
+    expect(await responseJson(wrongKeyResponse)).toEqual({ error: "device_unauthorized" });
+    expect(disabledResponse.status).toBe(401);
+    expect(await responseJson(disabledResponse)).toEqual({ error: "device_unauthorized" });
   });
 
   it("returns a controlled error for malformed report JSON", async () => {
@@ -209,6 +240,43 @@ describe("device report handlers", () => {
     expect(await responseJson(response)).toEqual({ error: "invalid_batch" });
   });
 
+  it("returns a controlled error for oversized retry batches", async () => {
+    const env = await createAuthedEnv();
+    const response = await handleRetryBatch(
+      createJsonRequest(
+        "/devices/retry-batch",
+        { reports: Array.from({ length: MAX_RETRY_BATCH_SIZE + 1 }, () => validReport()) },
+        await deviceHeaders()
+      ),
+      env
+    );
+
+    expect(response.status).toBe(400);
+    expect(await responseJson(response)).toEqual({ error: "invalid_batch" });
+  });
+
+  it("validates all retry reports before writing any report", async () => {
+    const batchedStatements: Statement[] = [];
+    const env = await createAuthedEnv();
+    (env.DB as unknown as { batch(statements: Statement[]): Promise<unknown[]> }).batch = async (statements) => {
+      batchedStatements.push(...statements);
+      return statements.map(() => ({ success: true }));
+    };
+
+    const response = await handleRetryBatch(
+      createJsonRequest(
+        "/devices/retry-batch",
+        { reports: [validReport(), { ...validReport(), status: "pending" }] },
+        await deviceHeaders()
+      ),
+      env
+    );
+
+    expect(response.status).toBe(400);
+    expect(await responseJson(response)).toEqual({ error: "invalid_report" });
+    expect(batchedStatements).toEqual([]);
+  });
+
   it("batches a report upsert with execution log writes", async () => {
     const batchedStatements: Statement[] = [];
     const env = await createAuthedEnv();
@@ -226,8 +294,43 @@ describe("device report handlers", () => {
     expect(await responseJson(response)).toEqual({ id: "record-existing" });
     expect(batchedStatements).toHaveLength(2);
     expect(batchedStatements[0].sql).toContain("INSERT INTO clock_records");
-    expect(batchedStatements[1].sql).toContain("INSERT INTO execution_logs");
+    expect(batchedStatements[1].sql).toContain("INSERT OR IGNORE INTO execution_logs");
     expect(batchedStatements[1].params[1]).toBe("record-existing");
+  });
+
+  it("uses stable log ids so saving the same report twice is idempotent", async () => {
+    const logIds = new Set<unknown>();
+    let insertedLogs = 0;
+    const env = await createAuthedEnv();
+    (env.DB as unknown as { batch(statements: Statement[]): Promise<unknown[]> }).batch = async (statements) => {
+      for (const statement of statements) {
+        if (statement.sql.includes("INSERT OR IGNORE INTO execution_logs") && !logIds.has(statement.params[0])) {
+          logIds.add(statement.params[0]);
+          insertedLogs += 1;
+        }
+      }
+      return statements.map(() => ({ success: true }));
+    };
+
+    await saveDeviceReport(env, "user-1", validReport());
+    await saveDeviceReport(env, "user-1", validReport());
+
+    expect(insertedLogs).toBe(1);
+  });
+
+  it("returns conflict when the report batch cannot attach logs to a record", async () => {
+    const env = await createAuthedEnv();
+    (env.DB as unknown as { batch(statements: Statement[]): Promise<unknown[]> }).batch = async () => {
+      throw new Error("FOREIGN KEY constraint failed");
+    };
+
+    const response = await handleDeviceReport(
+      createJsonRequest("/devices/report", validReport(), await deviceHeaders()),
+      env
+    );
+
+    expect(response.status).toBe(409);
+    expect(await responseJson(response)).toEqual({ error: "report_conflict" });
   });
 
   it("wires POST /devices/report and /devices/retry-batch", async () => {

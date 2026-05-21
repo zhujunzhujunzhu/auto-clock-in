@@ -12,6 +12,7 @@ export type ExecutionLogInput = {
 };
 
 export type DeviceReportInput = {
+  reportId?: string;
   deviceId: string;
   date: string;
   slot: ClockSlot;
