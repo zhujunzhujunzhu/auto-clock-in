@@ -31,19 +31,22 @@ welink_clock.js
 推荐定时配置：
 
 ```text
-每天 08:30 运行 sync_and_run_welink_clock.js
-每天 19:00 运行 sync_and_run_welink_clock.js
+每天 08:55 前后 4 分钟随机运行 sync_and_run_welink_clock.js
+每天 19:30 前后 10 分钟随机运行 sync_and_run_welink_clock.js
 ```
 
 ## 当前核心流程
 
 ```text
-打开 WeLink
+判断今天是否工作日
+  -> 非工作日或接口失败则跳过
+  -> 打开 WeLink
   -> 点击“办公”
   -> 点击“我的考勤”
   -> 等待约 10 秒
   -> 如果看到“更新打卡时间”，认为已打卡，直接结束
   -> 如果看到精确文字“打卡”，点击打卡
+  -> 完成后回到桌面，关闭 WeLink 前台页面
 ```
 
 ## 已确认信息

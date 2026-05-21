@@ -84,7 +84,7 @@ scan_welink_text.js：扫描当前页面可识别文字和坐标。
 welink_clock.js：执行一次 WeLink 打卡流程。
 update_from_server.js：从服务器拉取脚本，但不执行。
 sync_and_run_welink_clock.js：从服务器拉取最新版 welink_clock.js，然后立即执行。
-scheduled_sync_and_run_welink_clock.js：常驻运行，到 08:30 和 19:00 自动拉取并执行。
+scheduled_sync_and_run_welink_clock.js：常驻运行，到早晚随机窗口自动拉取并执行。
 ```
 
 ## 4. 基础打卡脚本使用
@@ -116,8 +116,8 @@ welink_clock.js
 推荐配置：
 
 ```text
-每天 08:30 运行 sync_and_run_welink_clock.js
-每天 19:00 运行 sync_and_run_welink_clock.js
+每天 08:55 前后 4 分钟随机运行 sync_and_run_welink_clock.js
+每天 19:30 前后 10 分钟随机运行 sync_and_run_welink_clock.js
 ```
 
 如果不使用服务器同步，也可以直接定时运行：
@@ -139,8 +139,8 @@ scheduled_sync_and_run_welink_clock.js
 它会常驻运行，并在每天：
 
 ```text
-08:30
-19:00
+08:55 前后 4 分钟随机
+19:30 前后 10 分钟随机
 ```
 
 拉取最新版 `welink_clock.js` 后执行。
