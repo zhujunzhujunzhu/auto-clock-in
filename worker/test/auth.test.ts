@@ -124,6 +124,19 @@ describe("auth handlers", () => {
     expect(await responseJson(response)).toEqual({ error: "unauthorized" });
   });
 
+  it("rejects a bearer token with extra segments", async () => {
+    const env = createEnv();
+    const token = await createSessionToken("user-1", env.SESSION_SECRET);
+    const request = new Request("https://worker.test/auth/me", {
+      headers: { authorization: `Bearer ${token}.junk` }
+    });
+
+    const response = await handleMe(request, env);
+
+    expect(response.status).toBe(401);
+    expect(await responseJson(response)).toEqual({ error: "unauthorized" });
+  });
+
   it("rejects an expired bearer token", async () => {
     const env = createEnv();
     const issuedAt = Date.now() - 91 * 24 * 60 * 60 * 1000;

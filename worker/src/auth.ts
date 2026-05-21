@@ -28,7 +28,9 @@ export async function createSessionToken(userId: string, secret: string): Promis
 export async function requireUserId(request: Request, env: Env): Promise<string> {
   const auth = request.headers.get("authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-  const [userId, issuedAt, signature] = token.split(".");
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new Error("unauthorized");
+  const [userId, issuedAt, signature] = parts;
   if (!userId || !issuedAt || !signature) throw new Error("unauthorized");
   const issuedAtMs = Number(issuedAt);
   if (!Number.isFinite(issuedAtMs) || Date.now() - issuedAtMs > SESSION_MAX_AGE_MS) {
