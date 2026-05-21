@@ -4,6 +4,21 @@ import { sha256Hex, verifySecret } from "./password";
 
 type LoginInput = { username: string; password: string };
 
+const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+function isLoginInput(value: unknown): value is LoginInput {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "username" in value &&
+    "password" in value &&
+    typeof value.username === "string" &&
+    typeof value.password === "string" &&
+    value.username.length > 0 &&
+    value.password.length > 0
+  );
+}
+
 export async function createSessionToken(userId: string, secret: string): Promise<string> {
   const issuedAt = Date.now();
   const signature = await sha256Hex(`${userId}.${issuedAt}.${secret}`);
@@ -15,14 +30,26 @@ export async function requireUserId(request: Request, env: Env): Promise<string>
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   const [userId, issuedAt, signature] = token.split(".");
   if (!userId || !issuedAt || !signature) throw new Error("unauthorized");
+  const issuedAtMs = Number(issuedAt);
+  if (!Number.isFinite(issuedAtMs) || Date.now() - issuedAtMs > SESSION_MAX_AGE_MS) {
+    throw new Error("unauthorized");
+  }
   const expected = await sha256Hex(`${userId}.${issuedAt}.${env.SESSION_SECRET}`);
   if (signature !== expected) throw new Error("unauthorized");
   return userId;
 }
 
 export async function handleLogin(request: Request, env: Env): Promise<Response> {
-  const input = await readJson<LoginInput>(request);
-  if (!input.username || !input.password) return errorJson(400, "username_and_password_required");
+  let input: unknown;
+  try {
+    input = await readJson<unknown>(request);
+  } catch (error) {
+    if (error instanceof Error && error.message === "invalid_json") {
+      return errorJson(400, "invalid_json");
+    }
+    throw error;
+  }
+  if (!isLoginInput(input)) return errorJson(400, "username_and_password_required");
 
   const user = await env.DB.prepare("SELECT id, password_hash FROM users WHERE username = ?")
     .bind(input.username)
