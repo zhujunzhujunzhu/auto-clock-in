@@ -41,12 +41,30 @@ const statusText: Record<string, string> = {
   failed: "失败"
 };
 
+const slotText: Record<string, string> = {
+  morning: "早卡",
+  evening: "晚卡"
+};
+
+const sourceText: Record<string, string> = {
+  autojs: "自动",
+  manual: "手动"
+};
+
 function displayStatus(status?: string): string {
   return status ? statusText[status] || status : "-";
 }
 
 function displayValue(value?: string | null): string {
   return value || "-";
+}
+
+function displaySlot(slot?: string | null): string {
+  return slot ? slotText[slot] || slot : "-";
+}
+
+function displaySource(source?: string | null): string {
+  return source ? sourceText[source] || source : "-";
 }
 
 async function loadDetail(id: string) {
@@ -81,8 +99,8 @@ onLoad((query) => {
       <view class="summary-panel">
         <view class="summary-head">
           <view>
-            <text class="page-title">{{ displayValue(detail.record.date) }} {{ displayValue(detail.record.slot) }}</text>
-            <text class="page-subtitle">{{ displayValue(detail.record.source) }}</text>
+            <text class="page-title">{{ displayValue(detail.record.date) }} {{ displaySlot(detail.record.slot) }}</text>
+            <text class="page-subtitle">{{ displaySource(detail.record.source) }}</text>
           </view>
           <text class="status-chip" :class="'status-' + detail.record.status">{{ displayStatus(detail.record.status) }}</text>
         </view>

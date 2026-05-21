@@ -57,7 +57,13 @@ function goDetail(record: RecordRow) {
   uni.navigateTo({ url: `/pages/records/detail?id=${encodeURIComponent(record.id)}` });
 }
 
+function refreshDateRange() {
+  from.value = daysAgo(6);
+  to.value = today();
+}
+
 async function loadRecords() {
+  refreshDateRange();
   loading.value = true;
   error.value = "";
   try {

@@ -56,6 +56,12 @@ function isIsoDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 async function save() {
   if (!isIsoDate(date.value)) {
     uni.showToast({ title: "日期格式应为 YYYY-MM-DD", icon: "none" });
@@ -79,6 +85,7 @@ async function save() {
       }
     });
     uni.showToast({ title: "已保存", icon: "success" });
+    await wait(400);
     uni.navigateBack();
   } catch {
     uni.showToast({ title: "保存失败", icon: "none" });
