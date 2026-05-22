@@ -7,8 +7,8 @@
 目标使用场景：
 
 ```text
-每天 08:30 执行前判断当天是否需要打卡
-每天 19:00 执行前判断当天是否需要打卡
+每天 08:55 前后 4 分钟随机执行前判断当天是否需要打卡
+每天 19:30 前后 10 分钟随机执行前判断当天是否需要打卡
 ```
 
 脚本期望逻辑：
@@ -16,13 +16,13 @@
 ```text
 接口判断今天是工作日 -> 继续打卡
 接口判断今天不是工作日 -> 跳过打卡
-接口失败或返回异常 -> 默认继续打卡
+接口失败或返回异常 -> 跳过当天处理
 ```
 
-默认继续打卡的原因：
+默认跳过当天处理的原因：
 
 ```text
-漏打卡风险高于节假日多运行一次脚本。
+这一版以“不在无法确认工作日时运行”为优先策略。
 ```
 
 ## 2. 推荐结论
@@ -279,7 +279,7 @@ https://date.nager.at/api/v3/PublicHolidays/2026/CN
 ```text
 接口成功且 data.isWorkday === true：继续打卡
 接口成功且 data.isWorkday === false：跳过打卡
-接口失败 / 超时 / 返回异常：默认继续打卡
+接口失败 / 超时 / 返回异常：跳过当天处理
 ```
 
 AutoJs6 伪代码：
@@ -292,18 +292,18 @@ function isWorkdayByCalendarApi() {
   try {
     let res = http.get(url);
     if (!res || res.statusCode !== 200) {
-      return true;
+      return false;
     }
 
     let body = JSON.parse(res.body.string());
     if (!body || body.code !== 0 || !body.data) {
-      return true;
+      return false;
     }
 
     return body.data.isWorkday === true;
   } catch (error) {
     console.error(error);
-    return true;
+    return false;
   }
 }
 ```
@@ -316,7 +316,7 @@ function isWorkdayByCalendarApi() {
 1. 在 welink_clock.js 开始执行前调用 APIsBO。
 2. 增加日期格式化函数。
 3. 增加日历接口请求函数。
-4. 增加接口失败兜底逻辑。
+4. 增加接口失败跳过逻辑。
 5. 增加跳过打卡日志。
 6. 将接口地址作为配置项。
 ```

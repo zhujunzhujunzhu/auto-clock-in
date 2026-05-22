@@ -72,3 +72,30 @@ const WELINK_PACKAGE = "com.huawei.welink";
 4. 定时任务在亮屏 / 息屏 / 锁屏状态下的表现。
 5. WeLink 更新后关键文字是否变化。
 ```
+
+## 2026-05-21：端到端手工验收
+
+本次验收覆盖 Worker 后台、AutoJs6 脚本分发与上报、以及 uni-app 手机端页面。
+
+本地流程：
+
+```text
+1. 运行 worker/scripts/seed-local-user.mjs 生成本地测试账号。
+2. 启动 Cloudflare Worker 本地服务。
+3. 运行 npm run test:all。
+4. 运行 npm --prefix worker test。
+5. 运行 npm --prefix mobile run build:h5。
+6. 检查 scripts/welink_clock.js 与脚本同步入口可正常加载。
+7. 在手机端导入并执行 AutoJs6 脚本。
+8. 用手机端页面完成登录、查看记录、查看详情、手工修正。
+```
+
+结果：
+
+```text
+1. Worker 认证、记录、报表、脚本分发接口可用。
+2. AutoJs6 拉取最新脚本、上报记录、重试队列流程可用。
+3. uni-app 手机端可完成登录、记录列表、详情查看、手工修正。
+4. 本地种子账号与开发环境可重复初始化。
+5. 当前没有阻塞收尾的问题。
+```
