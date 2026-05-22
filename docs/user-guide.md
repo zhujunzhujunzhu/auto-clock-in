@@ -180,7 +180,55 @@ const REMOTE_BASE_URL = "http://your-server-ip:8080/scripts";
 
 即可说明手机可以拉取脚本。
 
-## 8. 临时服务器测试
+## 8. Cloudflare Worker 本地初始化
+
+Worker 后台位于 `worker/`。本地开发建议按下面顺序执行：
+
+```powershell
+cd worker
+npm install
+npm run d1:migrate:local
+node scripts/seed-local-user.mjs
+npm run dev
+```
+
+`seed-local-user.mjs` 会写入一组固定的本地开发数据，并在结束时输出可直接复制的配置值：
+
+```json
+{
+  "workerBaseUrl": "http://127.0.0.1:8787",
+  "username": "admin",
+  "password": "dev-admin-password-2026-05-21",
+  "deviceId": "phone-main",
+  "reportKey": "dev-report-key-2026-05-21"
+}
+```
+
+AutoJs6 的配置文件是：
+
+```text
+/sdcard/auto-clock-in/config.json
+```
+
+内容需要与 Worker 保持一致，至少包括：
+
+```json
+{
+  "workerBaseUrl": "http://127.0.0.1:8787",
+  "deviceId": "phone-main",
+  "reportKey": "dev-report-key-2026-05-21"
+}
+```
+
+`mobile/utils/api.ts` 会读取 `VITE_API_BASE_URL`。本地调试时可以保持默认的 `http://127.0.0.1:8787`；打包到真实设备时，请把它改成实际部署的 Worker 基础地址。
+
+App 登录时使用同一组本地账号密码：
+
+```text
+admin / dev-admin-password-2026-05-21
+```
+
+## 9. 临时服务器测试
 
 如果服务器已有 Python，可在项目目录运行：
 
@@ -202,7 +250,7 @@ http://your-server-ip:8080/scripts/welink_clock.js
 
 能看到 JS 文本即可。
 
-## 9. 锁屏与息屏
+## 10. 锁屏与息屏
 
 脚本会尝试：
 
@@ -230,7 +278,7 @@ device.wakeUpIfNeeded();
 定时提醒 -> 手动解锁 -> 自动执行脚本
 ```
 
-## 10. 安全建议
+## 11. 安全建议
 
 服务器同步属于远程代码更新，应注意：
 

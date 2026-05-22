@@ -6,14 +6,259 @@ const WAIT_PAGE_MS = 10000;
 const SCROLL_RETRY_COUNT = 6;
 const CLOCK_RETRY_COUNT = 2;
 const HOLIDAY_API_BASE_URL = "https://api.apisbo.com/holidays/date/";
+const CONFIG_FILE = "/sdcard/auto-clock-in/config.json";
+const REPORT_QUEUE_FILE = "/sdcard/auto-clock-in/report-queue.json";
+const CORRUPT_REPORT_QUEUE_FILE = REPORT_QUEUE_FILE + ".corrupt";
+const SCRIPT_VERSION = "local-dev";
+const MAX_REPORT_LOGS = 100;
+const MAX_RETRY_BATCH_SIZE = 50;
 
 let welinkOpened = false;
+let executionLogs = [];
+let runStatus = "failed";
+let runReason = "";
+let reportingConfig = null;
+let reportingConfigLoaded = false;
+let reportingDisabledLogged = false;
 
 console.show();
 
 function logStep(message) {
   console.log(new Date().toLocaleString() + " | " + message);
+  addExecutionLog("info", "autojs", message);
   toast(message);
+}
+
+function addExecutionLog(level, step, message) {
+  executionLogs.push({
+    level: level,
+    step: step,
+    message: message,
+    createdAt: formatLocalTimestamp(new Date())
+  });
+
+  while (executionLogs.length > MAX_REPORT_LOGS) {
+    executionLogs.shift();
+  }
+}
+
+function workerUrl(config, path) {
+  return config.workerBaseUrl.replace(/\/+$/, "") + path;
+}
+
+function getDeviceHeaders(config) {
+  return {
+    "x-device-id": config.deviceId,
+    "x-report-key": config.reportKey,
+    "content-type": "application/json"
+  };
+}
+
+function readWorkerConfig() {
+  if (reportingConfigLoaded) {
+    return reportingConfig;
+  }
+
+  reportingConfigLoaded = true;
+  try {
+    if (!files.exists(CONFIG_FILE)) {
+      throw new Error("Missing config file: " + CONFIG_FILE);
+    }
+
+    let config = JSON.parse(files.read(CONFIG_FILE));
+    if (
+      !config ||
+      typeof config.workerBaseUrl !== "string" ||
+      typeof config.deviceId !== "string" ||
+      typeof config.reportKey !== "string" ||
+      config.workerBaseUrl.length === 0 ||
+      config.deviceId.length === 0 ||
+      config.reportKey.length === 0
+    ) {
+      throw new Error("Invalid config file: " + CONFIG_FILE);
+    }
+
+    reportingConfig = config;
+  } catch (error) {
+    console.error(error);
+    reportingConfig = null;
+  }
+
+  return reportingConfig;
+}
+
+function getReportingConfig() {
+  let config = readWorkerConfig();
+  if (!config && !reportingDisabledLogged) {
+    reportingDisabledLogged = true;
+    logStep("Reporting disabled: missing or invalid config");
+  }
+
+  return config;
+}
+
+function inferClockSlot(date) {
+  return date.getHours() < 12 ? "morning" : "evening";
+}
+
+function buildReportId(config, date, status) {
+  return config.deviceId + "-" + SCRIPT_VERSION + "-" + formatDate(date) + "-" + inferClockSlot(date) + "-" + status;
+}
+
+function buildReportPayload(config, status, reason) {
+  let now = new Date();
+  return {
+    reportId: buildReportId(config, now, status),
+    deviceId: config.deviceId,
+    date: formatDate(now),
+    slot: inferClockSlot(now),
+    status: status,
+    occurredAt: formatLocalTimestamp(now),
+    reason: reason || "",
+    scriptVersion: SCRIPT_VERSION,
+    logs: executionLogs
+  };
+}
+
+function readReportQueue() {
+  if (!files.exists(REPORT_QUEUE_FILE)) {
+    return [];
+  }
+
+  try {
+    let queue = JSON.parse(files.read(REPORT_QUEUE_FILE));
+    if (Object.prototype.toString.call(queue) === "[object Array]") {
+      return queue;
+    }
+
+    logStep("Malformed report queue, ignore");
+    preserveCorruptReportQueue();
+  } catch (error) {
+    console.error(error);
+    logStep("Malformed report queue, ignore");
+    preserveCorruptReportQueue();
+  }
+
+  return [];
+}
+
+function preserveCorruptReportQueue() {
+  try {
+    if (!files.exists(REPORT_QUEUE_FILE)) {
+      return;
+    }
+
+    if (typeof files.copy === "function") {
+      files.copy(REPORT_QUEUE_FILE, CORRUPT_REPORT_QUEUE_FILE);
+      return;
+    }
+
+    files.write(CORRUPT_REPORT_QUEUE_FILE, files.read(REPORT_QUEUE_FILE));
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+function writeReportQueue(queue) {
+  files.ensureDir(REPORT_QUEUE_FILE);
+  replaceReportQueue(queue);
+}
+
+function replaceReportQueue(queue) {
+  let tempFile = REPORT_QUEUE_FILE + ".tmp";
+  files.write(tempFile, JSON.stringify(queue));
+
+  try {
+    if (typeof files.move === "function") {
+      let moved = files.move(tempFile, REPORT_QUEUE_FILE);
+      if (moved) {
+        return;
+      }
+    }
+  } catch (error) {
+    console.error(error);
+  }
+
+  // Fallback final queue write: keep replacement explicit if files.move is unavailable or reports failure.
+  files.write(REPORT_QUEUE_FILE, files.read(tempFile));
+  removeTempFile(tempFile);
+}
+
+function removeTempFile(tempFile) {
+  try {
+    if (typeof files.remove === "function" && files.exists(tempFile)) {
+      files.remove(tempFile);
+    }
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+function takeQueueChunk(queue) {
+  return queue.slice(0, MAX_RETRY_BATCH_SIZE);
+}
+
+function enqueueFailedReport(payload) {
+  try {
+    let queue = readReportQueue();
+    queue.push(payload);
+    writeReportQueue(queue);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+function flushReportQueue() {
+  try {
+    let config = getReportingConfig();
+    if (!config) {
+      return;
+    }
+
+    let queue = readReportQueue();
+    while (queue.length > 0) {
+      let chunk = takeQueueChunk(queue);
+      let response = http.postJson(
+        workerUrl(config, "/devices/retry-batch"),
+        { reports: chunk },
+        { headers: getDeviceHeaders(config) }
+      );
+
+      if (!response || response.statusCode < 200 || response.statusCode >= 300) {
+        writeReportQueue(queue);
+        return;
+      }
+
+      queue = queue.slice(chunk.length);
+      writeReportQueue(queue);
+    }
+
+    logStep("Retry queue flushed");
+  } catch (error) {
+    console.error(error);
+    logStep("Retry queue flush failed");
+  }
+}
+
+function reportClockResult(status, reason) {
+  let payload = null;
+  try {
+    let config = getReportingConfig();
+    if (!config) {
+      return;
+    }
+
+    payload = buildReportPayload(config, status, reason);
+    let response = http.postJson(workerUrl(config, "/devices/report"), payload, { headers: getDeviceHeaders(config) });
+    if (!response || response.statusCode < 200 || response.statusCode >= 300) {
+      throw new Error("Report failed");
+    }
+  } catch (error) {
+    console.error(error);
+    if (payload) {
+      enqueueFailedReport(payload);
+    }
+  }
 }
 
 function clickNode(node, label) {
@@ -168,6 +413,25 @@ function formatDate(date) {
   return date.getFullYear() + "-" + pad2(date.getMonth() + 1) + "-" + pad2(date.getDate());
 }
 
+function formatLocalTimestamp(date) {
+  let offsetMinutes = -date.getTimezoneOffset();
+  let sign = offsetMinutes >= 0 ? "+" : "-";
+  let absOffsetMinutes = Math.abs(offsetMinutes);
+  return (
+    formatDate(date) +
+    "T" +
+    pad2(date.getHours()) +
+    ":" +
+    pad2(date.getMinutes()) +
+    ":" +
+    pad2(date.getSeconds()) +
+    sign +
+    pad2(Math.floor(absOffsetMinutes / 60)) +
+    ":" +
+    pad2(absOffsetMinutes % 60)
+  );
+}
+
 function fetchHolidayStatus(date) {
   let dateText = formatDate(date);
   let url = HOLIDAY_API_BASE_URL + dateText;
@@ -197,6 +461,8 @@ function shouldSkipToday() {
   try {
     let status = fetchHolidayStatus(new Date());
     if (status.isWorkday !== true || status.isHoliday === true) {
+      runStatus = "skipped_non_workday";
+      runReason = "Non-workday";
       logStep("Non-workday, skip clock in");
       return true;
     }
@@ -205,7 +471,9 @@ function shouldSkipToday() {
     return false;
   } catch (error) {
     console.error(error);
-    logStep("Workday check failed, skip today");
+    runStatus = "failed";
+    runReason = "Workday check failed; skipped clock flow";
+    logStep("Workday check failed; skipped clock flow");
     return true;
   }
 }
@@ -258,6 +526,8 @@ function openAttendancePage() {
 
 function clockInIfNeeded() {
   if (text("更新打卡时间").exists()) {
+    runStatus = "already_done";
+    runReason = "Already clocked in";
     logStep("Already clocked in, skip");
     return;
   }
@@ -266,10 +536,20 @@ function clockInIfNeeded() {
   if (clockNode) {
     clickNode(clockNode, "打卡");
     logStep("Clock button clicked");
-    waitClockResult();
+    if (waitClockResult()) {
+      runStatus = "success";
+      runReason = "Clock result observed";
+      return;
+    }
+
+    runStatus = "failed";
+    runReason = "Clock result not observed";
+    logStep("Clock result not observed");
     return;
   }
 
+  runStatus = "failed";
+  runReason = "Clock button not found";
   logStep("Clock button not found");
   device.vibrate(800);
 }
@@ -279,7 +559,10 @@ function waitClockResult() {
 
   if (text("更新打卡时间").exists()) {
     logStep("Clock result detected");
+    return true;
   }
+
+  return false;
 }
 
 function isAccessibilityError(error) {
@@ -347,9 +630,11 @@ function main() {
 }
 
 try {
+  flushReportQueue();
   for (let attempt = 0; attempt <= CLOCK_RETRY_COUNT; attempt++) {
     try {
       main();
+      reportClockResult(runStatus, runReason);
       break;
     } catch (error) {
       if (!isAccessibilityError(error) || attempt === CLOCK_RETRY_COUNT) {
@@ -362,6 +647,10 @@ try {
   }
 } catch (error) {
   console.error(error);
+  runStatus = "failed";
+  runReason = String((error && error.message) || error || "Clock in failed");
+  addExecutionLog("error", "autojs", runReason);
+  reportClockResult(runStatus, runReason);
   toast("Clock in failed");
   device.vibrate(800);
 }

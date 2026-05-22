@@ -87,6 +87,15 @@
 - [ ] 增加重复打卡保护。
 - [ ] 增加异常重试次数配置。
 
+## 阶段 8：Worker 与 App 本地联调（进行中）
+
+- [x] 在 `worker/scripts/seed-local-user.mjs` 中固化本地开发账号、设备 ID 和报文密钥。
+- [x] 在 `worker/scripts/seed-local-user.mjs` 中使用与 Worker 一致的 SHA-256 哈希方式写入 `users` 和 `devices`。
+- [x] 在 `docs/user-guide.md` 中补充 Worker 本地迁移、seed 和启动顺序。
+- [x] 在 `docs/user-guide.md` 中说明 AutoJs6 配置文件 `/sdcard/auto-clock-in/config.json` 需要匹配 Worker URL、deviceId 和 reportKey。
+- [x] 在 `docs/user-guide.md` 中说明 uni-app 真机构建需要使用 Worker 基础地址。
+- [ ] 用本地 D1 跑通 App 登录、记录查询、设备上报和手动补录的整条链路。
+
 ## 当前最小可交付版本
 
 最小可交付版本需要满足：

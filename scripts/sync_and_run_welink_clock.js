@@ -1,6 +1,6 @@
 auto.waitFor();
 
-const REMOTE_BASE_URL = "http://10.8.0.55:8080/scripts";
+const CONFIG_FILE = "/sdcard/auto-clock-in/config.json";
 const LOCAL_DIR = "/sdcard/auto-clock-in/scripts";
 const MAIN_SCRIPT = "welink_clock.js";
 
@@ -15,8 +15,36 @@ function joinPath(dir, fileName) {
   return dir.replace(/\/+$/, "") + "/" + fileName;
 }
 
-function joinUrl(baseUrl, fileName) {
-  return baseUrl.replace(/\/+$/, "") + "/" + fileName;
+function workerUrl(config, path) {
+  return config.workerBaseUrl.replace(/\/+$/, "") + path;
+}
+
+function getDeviceHeaders(config) {
+  return {
+    "x-device-id": config.deviceId,
+    "x-report-key": config.reportKey
+  };
+}
+
+function readWorkerConfig() {
+  if (!files.exists(CONFIG_FILE)) {
+    throw new Error("Missing config file: " + CONFIG_FILE);
+  }
+
+  let config = JSON.parse(files.read(CONFIG_FILE));
+  if (
+    !config ||
+    typeof config.workerBaseUrl !== "string" ||
+    typeof config.deviceId !== "string" ||
+    typeof config.reportKey !== "string" ||
+    config.workerBaseUrl.length === 0 ||
+    config.deviceId.length === 0 ||
+    config.reportKey.length === 0
+  ) {
+    throw new Error("Invalid config file: " + CONFIG_FILE);
+  }
+
+  return config;
 }
 
 function ensureLocalDir() {
@@ -30,31 +58,38 @@ function validateMainScriptContent(content) {
   );
 }
 
-function downloadMainScript() {
-  let url = joinUrl(REMOTE_BASE_URL, MAIN_SCRIPT);
+function downloadMainScript(config) {
+  let url = workerUrl(config, "/scripts/welink/latest");
   let localPath = joinPath(LOCAL_DIR, MAIN_SCRIPT);
 
   logStep("Download: " + url);
 
-  let response = http.get(url);
+  let response = http.get(url, { headers: getDeviceHeaders(config) });
   if (!response || response.statusCode < 200 || response.statusCode >= 300) {
     throw new Error("Download failed: " + url);
   }
 
-  let content = response.body.string();
-  if (!content || content.length < 20 || !validateMainScriptContent(content)) {
-    throw new Error("Downloaded content is not a valid clock script");
+  let payload = response.body.json();
+  if (
+    !payload ||
+    payload.name !== MAIN_SCRIPT ||
+    typeof payload.version !== "string" ||
+    !payload.content ||
+    !validateMainScriptContent(payload.content)
+  ) {
+    throw new Error("Worker returned invalid clock script");
   }
 
-  files.write(localPath, content);
-  logStep("Updated: " + localPath);
+  files.write(localPath, payload.content);
+  logStep("Updated: " + payload.name + " " + payload.version);
   return localPath;
 }
 
 function main() {
   ensureLocalDir();
 
-  let localPath = downloadMainScript();
+  let config = readWorkerConfig();
+  let localPath = downloadMainScript(config);
   logStep("Run: " + localPath);
   engines.execScriptFile(localPath);
 }
